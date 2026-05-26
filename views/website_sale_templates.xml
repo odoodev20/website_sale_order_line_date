@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    
+    <template id="cart_lines_date_input" inherit_id="website_sale.cart_lines">
+        <xpath expr="//div[@name='o_wsale_cart_line_button_container']" position="before">
+            <div class="mt-2 mb-2 text-muted" style="font-size: 0.9em; width: 100%;">
+                <label t-attf-for="date_#{line.id}" class="fw-bold mb-1 text-primary">
+                    <i class="fa fa-calendar me-1"></i> Requested Delivery Date <span class="text-danger">*</span>
+                </label>
+                <input type="datetime-local" 
+                       class="form-control form-control-sm border-primary custom_line_date_input" 
+                       style="max-width: 250px;"
+                       t-att-data-line-id="line.id"
+                       t-attf-name="line_date_#{line.id}" 
+                       t-attf-id="date_#{line.id}" 
+                       t-att-value="line.website_commitment_date_str"
+                       t-att-min="line.website_today_str"
+                       t-att-data-min-time="line.website_min_date_str"
+                       required="required"/>
+                <div class="invalid-feedback d-none fw-bold text-danger">Invalid time.</div>
+            </div>
+        </xpath>
+    </template>
+
+    <template id="cart_date_validation_js" inherit_id="website_sale.cart">
+        <xpath expr="." position="inside">
+            <script type="text/javascript">
+                // <![CDATA[
+                document.addEventListener('DOMContentLoaded', function() {
+                    
+                    // Reusable Validation Function
+                    function validateCustomDate(input) {
+                        const val = input.value;
+                        const feedback = input.nextElementSibling;
+                        
+                        if (!val) {
+                            input.classList.add('is-invalid');
+                            feedback.textContent = "Please select a delivery date.";
+                            feedback.classList.remove('d-none');
+                            return false;
+                        }
+
+                        // Compare selected time vs strict preparation time
+                        const selectedDate = new Date(val);
+                        const strictMinDate = new Date(input.getAttribute('data-min-time'));
+
+                        if (selectedDate < strictMinDate) {
+                            input.classList.add('is-invalid');
+                            
+                            // Format the minimum required time nicely for the user
+                            const options = { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+                            const formattedMin = strictMinDate.toLocaleString(undefined, options);
+                            
+                            feedback.textContent = "Too soon! Preparation requires delivery after " + formattedMin + ".";
+                            feedback.classList.remove('d-none');
+                            return false;
+                        }
+
+                        input.classList.remove('is-invalid');
+                        feedback.classList.add('d-none');
+                        return true;
+                    }
+
+                    // CHECKOUT BUTTON LOGIC
+                    document.body.addEventListener('click', function(e) {
+                        const btn = e.target.closest('a[name="website_sale_main_button"], a[href*="/shop/checkout"], a[href*="/shop/confirm_order"]');
+                        
+                        if (btn) {
+                            const dateInputs = document.querySelectorAll('.custom_line_date_input');
+                            if (dateInputs.length === 0) return; 
+                            
+                            e.preventDefault(); 
+                            e.stopPropagation();
+
+                            let allValid = true;
+                            const lineDates = {};
+
+                            dateInputs.forEach(input => {
+                                if (!validateCustomDate(input)) {
+                                    allValid = false;
+                                } else {
+                                    lineDates[input.getAttribute('data-line-id')] = input.value;
+                                }
+                            });
+
+                            if (!allValid) {
+                                const firstInvalid = document.querySelector('.is-invalid');
+                                if (firstInvalid) firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                return;
+                            }
+
+                            const originalText = btn.innerHTML;
+                            btn.innerHTML = '<i class="fa fa-spinner fa-spin me-2"></i> Processing...';
+                            btn.style.pointerEvents = 'none';
+
+                            fetch('/shop/update_line_dates_batch', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    jsonrpc: "2.0",
+                                    method: "call",
+                                    params: { line_dates: lineDates }
+                                })
+                            }).then(res => res.json()).then(data => {
+                                const targetUrl = btn.getAttribute('href');
+                                if (targetUrl && targetUrl !== "#") {
+                                    window.location.href = targetUrl;
+                                } else {
+                                    window.location.href = '/shop/checkout?try_skip_step=true';
+                                }
+                            }).catch(err => {
+                                btn.innerHTML = originalText;
+                                btn.style.pointerEvents = 'auto';
+                            });
+                        }
+                    }, true); 
+
+                    // DYNAMIC CHANGE LOGIC
+                    document.body.addEventListener('change', function(e) {
+                        if (e.target.classList.contains('custom_line_date_input')) {
+                            validateCustomDate(e.target);
+                        }
+                    });
+                });
+                // ]]>
+            </script>
+        </xpath>
+    </template>
+
+    <record id="sale_order_form_datetime_fix" model="ir.ui.view">
+        <field name="name">sale.order.form.datetime.fix</field>
+        <field name="model">sale.order</field>
+        <field name="inherit_id" ref="sale.view_order_form" />
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='order_line']/list/field[@name='commitment_date']" position="attributes">
+                <attribute name="widget">datetime</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <template id="report_saleorder_document_datetime" inherit_id="sale.report_saleorder_document">
+        <xpath expr="//td[@name='td_commitment_date']/span" position="replace">
+            <span t-field="line.commitment_date" t-options="{'widget': 'datetime'}" />
+        </xpath>
+    </template>
+
+</odoo>
